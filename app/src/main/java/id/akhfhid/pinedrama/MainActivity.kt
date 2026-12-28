@@ -302,6 +302,19 @@ class MainActivity : ComponentActivity() {
         Toast.makeText(this, R.string.exit_hint, Toast.LENGTH_SHORT).show()
     }
 
+    /** Langsung ke aplikasi TikTok: di browser tautan ini hanya menampilkan petunjuk memindai. */
+    private fun openInTikTok(url: String) {
+        for (app in TIKTOK_APPS) {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(app))
+                return
+            } catch (_: ActivityNotFoundException) {
+                // Coba varian berikutnya.
+            }
+        }
+        Toast.makeText(this, R.string.no_tiktok, Toast.LENGTH_LONG).show()
+    }
+
     private fun openExternal(url: String) {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
@@ -332,6 +345,10 @@ class MainActivity : ComponentActivity() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             if (!request.isForMainFrame) return false
             val url = request.url.toString()
+            if (DramaUrls.isAppLink(url)) {
+                if (request.hasGesture()) openInTikTok(url)
+                return true
+            }
             when (DramaUrls.decide(url)) {
                 DramaUrls.Action.LOAD -> return false
                 DramaUrls.Action.HOME -> view.post { onGenericHome() }
@@ -458,6 +475,10 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val LOW_CAP = 540
+        /** Asia Tenggara, global, lalu versi Lite. */
+        val TIKTOK_APPS = listOf(
+            "com.ss.android.ugc.trill", "com.zhiliaoapp.musically", "com.tiktok.lite.go", "com.zhiliaoapp.musically.go"
+        )
         const val DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
             "(KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
     }

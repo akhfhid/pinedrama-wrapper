@@ -20,6 +20,10 @@ object DramaUrls {
     /** Beranda umum TikTok, tujuan bawaan setelah login atau saat dialihkan. */
     fun isGenericHome(url: String?): Boolean = isTikTok(url) && pathOf(url).trimEnd('/') in HOME_PATHS
 
+    /** Tautan pendek TikTok; dipakai QR login dan hanya berguna di aplikasi TikTok. */
+    fun isAppLink(url: String?): Boolean =
+        url.orEmpty().startsWith("https://") && hostOf(url) == "www.tiktok.com" && pathOf(url).startsWith("/t/")
+
     fun decide(url: String): Action {
         val scheme = url.substringBefore(':', "").lowercase()
         if (scheme != "http" && scheme != "https") return Action.BLOCK

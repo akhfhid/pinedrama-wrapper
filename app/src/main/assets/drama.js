@@ -84,6 +84,60 @@
     if (!document.body || q("#pd-episodes")) return;
     addButton("pd-episodes", "Episode", function () { openSheet(1); });
     addButton("pd-login", "Masuk", function () { location.href = "/login?redirect_url=" + encodeURIComponent("https://www.tiktok.com/shortdrama"); });
+    addButton("pd-applogin", "", function () {
+      if (appLink && q('[data-e2e="qr-code"]')) { location.href = appLink; return; }
+      var qr = loginOption(/\bQR\b/i);
+      if (qr) qr.click();
+    });
+  }
+
+  /*
+   * Login lewat aplikasi TikTok di HP yang sama. QR login TikTok berisi tautan pendek (/t/...) yang
+   * memang dibuat untuk dibuka dari kamera HP; di sini tautan itu dibuka langsung. Persetujuannya
+   * tetap dilakukan pengguna di aplikasi TikTok, lalu halaman ini masuk sendiri.
+   */
+  var appLink = "";
+  function watchLogin(url, whenDone) {
+    if (url.indexOf("/get_qrcode/") >= 0) appLink = "";
+    if (url.indexOf("/shorten/") >= 0) whenDone(function (text) {
+      var link = text.indexOf("scan_index") >= 0 && /https:\/\/www\.tiktok\.com\/t\/[\w-]+\/?/.exec(text);
+      if (link) { appLink = link[0]; apply(); }
+    });
+  }
+  var xhrOpen = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (method, url) {
+    var xhr = this;
+    watchLogin(String(url), function (done) {
+      xhr.addEventListener("load", function () {
+        done(typeof xhr.response === "string" ? xhr.response : JSON.stringify(xhr.response) || "");
+      }, { once: true });
+    });
+    return xhrOpen.apply(this, arguments);
+  };
+  var nativeFetch = window.fetch;
+  window.fetch = function (input) {
+    var result = nativeFetch.apply(this, arguments);
+    watchLogin(String((input && input.url) || input), function (done) {
+      result.then(function (r) { return r.clone().text(); }).then(done).catch(function () {});
+    });
+    return result;
+  };
+
+  function loginOption(pattern) {
+    var items = document.querySelectorAll('[data-e2e="channel-item"]');
+    for (var i = 0; i < items.length; i++) if (pattern.test(items[i].textContent)) return items[i];
+    return null;
+  }
+
+  function updateAppLogin() {
+    var button = q("#pd-applogin");
+    if (!button) return;
+    // Google menolak login dari dalam aplikasi (WebView), jadi pilihannya disembunyikan.
+    mark(loginOption(/google/i), "google");
+    var ready = appLink && q('[data-e2e="qr-code"]');
+    var label = ready ? "Setujui di aplikasi TikTok" : "Masuk lewat aplikasi TikTok";
+    if (button.textContent !== label) button.textContent = label;
+    root.toggleAttribute("data-pd-applogin", !!(ready || loginOption(/\bQR\b/i)));
   }
 
   /** Tab 0 = komentar, 1 = tentang + daftar episode. */
@@ -104,6 +158,7 @@
     // Episode baru dipilih dari laci: tutup laci agar videonya terlihat.
     if (location.pathname !== lastPath) { lastPath = location.pathname; sheet(false); }
     ensureUi();
+    updateAppLogin();
     root.toggleAttribute("data-pd-ready", !!q('[data-e2e="short-drama-page"], [data-e2e="anchoring-chrome-host"], #main-content-video_detail, [data-e2e="feed-video"]'));
     if (route !== "other") markSidenav();
     if (route === "episode") markPlayer();

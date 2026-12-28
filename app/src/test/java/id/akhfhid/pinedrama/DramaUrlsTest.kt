@@ -27,6 +27,13 @@ class DramaUrlsTest {
         assertEquals(Action.LOAD, DramaUrls.decide("https://accounts.google.com/o/oauth2/auth?x=a|b"))
     }
 
+    @Test fun onlyTikTokShortLinksOpenTheApp() {
+        assertTrue(DramaUrls.isAppLink("https://www.tiktok.com/t/ZS9mrNYLthBhs-MpclD/"))
+        assertFalse(DramaUrls.isAppLink("https://www.tiktok.com/tag/drama"))
+        assertFalse(DramaUrls.isAppLink("http://www.tiktok.com/t/abc/"))
+        assertFalse(DramaUrls.isAppLink("https://www.tiktok.com.evil.example/t/abc/"))
+    }
+
     @Test fun nativeAppAndDownloadAreBlocked() {
         assertEquals(Action.BLOCK, DramaUrls.decide("snssdk1180://aweme"))
         assertEquals(Action.BLOCK, DramaUrls.decide("intent://x#Intent;end"))
