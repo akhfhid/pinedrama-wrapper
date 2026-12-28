@@ -1,0 +1,38 @@
+package id.akhfhid.pinedrama
+
+import id.akhfhid.pinedrama.DramaUrls.Action
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DramaUrlsTest {
+    @Test fun dramaPagesStayInside() {
+        assertTrue(DramaUrls.isDrama(DramaUrls.HOME))
+        assertTrue(DramaUrls.isDrama("https://www.tiktok.com/shortdrama/episode/7721634971286344725/2?lang=id"))
+        assertFalse(DramaUrls.isDrama("https://www.tiktok.com/shortdramas"))
+        assertEquals(Action.LOAD, DramaUrls.decide("https://www.tiktok.com/shortdrama/episode/1/2"))
+    }
+
+    @Test fun genericHomeGoesToDrama() {
+        for (u in listOf("https://www.tiktok.com", "https://www.tiktok.com/", "https://www.tiktok.com/foryou?lang=en", "https://www.tiktok.com/explore/"))
+            assertEquals(u, Action.HOME, DramaUrls.decide(u))
+    }
+
+    @Test fun loginIsAllowed() {
+        assertEquals(Action.LOAD, DramaUrls.decide("https://www.tiktok.com/login/phone-or-email"))
+        assertEquals(Action.LOAD, DramaUrls.decide("https://accounts.google.com/o/oauth2/auth?x=a|b"))
+    }
+
+    @Test fun nativeAppAndDownloadAreBlocked() {
+        assertEquals(Action.BLOCK, DramaUrls.decide("snssdk1180://aweme"))
+        assertEquals(Action.BLOCK, DramaUrls.decide("intent://x#Intent;end"))
+        assertEquals(Action.BLOCK, DramaUrls.decide("https://www.tiktok.com/download"))
+    }
+
+    @Test fun lookalikeHostsAreExternal() {
+        assertEquals(Action.EXTERNAL, DramaUrls.decide("https://eviltiktok.com/shortdrama"))
+        assertEquals(Action.EXTERNAL, DramaUrls.decide("https://tiktok.com.evil.example/foryou"))
+        assertEquals(Action.EXTERNAL, DramaUrls.decide("https://notfacebook.com/"))
+    }
+}
