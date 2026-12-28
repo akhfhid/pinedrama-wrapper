@@ -83,7 +83,7 @@
   function ensureUi() {
     if (!document.body || q("#pd-episodes")) return;
     addButton("pd-episodes", "Episode", function () { openSheet(1); });
-    addButton("pd-login", "Masuk", function () { location.href = "/login"; });
+    addButton("pd-login", "Masuk", function () { location.href = "/login?redirect_url=" + encodeURIComponent("https://www.tiktok.com/shortdrama"); });
   }
 
   /** Tab 0 = komentar, 1 = tentang + daftar episode. */
@@ -104,6 +104,7 @@
     // Episode baru dipilih dari laci: tutup laci agar videonya terlihat.
     if (location.pathname !== lastPath) { lastPath = location.pathname; sheet(false); }
     ensureUi();
+    root.toggleAttribute("data-pd-ready", !!q('[data-e2e="short-drama-page"], [data-e2e="anchoring-chrome-host"], #main-content-video_detail, [data-e2e="feed-video"]'));
     if (route !== "other") markSidenav();
     if (route === "episode") markPlayer();
     // Tanpa login TikTok menampilkan gerbang masuk, bukan pemutar: tombol Episode tidak berguna.
@@ -154,6 +155,58 @@
     if (btn && !btn.disabled) btn.click();
   }, { passive: true, capture: true });
 
+  // Pengawas video beku: suara jalan (currentTime maju) tetapi tidak ada frame baru yang tampil.
+  // Tahap 1-2: lompat sedikit supaya decoder dikosongkan. Tahap 3: muat ulang dengan batas 540p.
+  var watched = null, frames = 0, lastFrames = 0, lastTime = 0, still = 0, attempts = 0, healthy = 0;
+  function frameCount(v) {
+    if (v.requestVideoFrameCallback) return frames;
+    return v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality().totalVideoFrames : -1;
+  }
+  function watch(v) {
+    watched = v; frames = 0; still = 0; attempts = 0; healthy = 0;
+    if (v) {
+      if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(function onFrame() {
+        if (watched !== v) return;
+        frames++;
+        v.requestVideoFrameCallback(onFrame);
+      });
+      lastFrames = frameCount(v); lastTime = v.currentTime;
+    }
+  }
+  function playingVideo() {
+    var all = document.querySelectorAll("video");
+    for (var i = 0; i < all.length; i++) {
+      var v = all[i], r = v.getBoundingClientRect();
+      var middle = r.top + r.height / 2;
+      if (!v.paused && !v.ended && r.width > 50 && middle > 0 && middle < innerHeight) return v;
+    }
+    return null;
+  }
+  setInterval(function () {
+    if (document.hidden) { still = 0; return; }
+    var v = playingVideo();
+    if (v !== watched) { watch(v); return; }
+    if (!v) return;
+    var count = frameCount(v), moved = v.currentTime - lastTime;
+    var frozen = count >= 0 && count === lastFrames && moved > 0.4 && !v.seeking;
+    lastFrames = count; lastTime = v.currentTime;
+    if (!frozen) {
+      still = 0;
+      if (moved > 0.4 && ++healthy > 20) attempts = 0;
+      return;
+    }
+    healthy = 0;
+    if (++still < 3) return;
+    still = 0; attempts++;
+    root.setAttribute("data-pd-unfreeze", attempts);
+    if (attempts <= 2) { v.currentTime = Math.max(0, v.currentTime - 0.2); return; }
+    try {
+      if (localStorage.getItem("pd-cap") === "540") return;
+      localStorage.setItem("pd-cap", "540");
+      location.reload();
+    } catch (e) { /* penyimpanan diblokir: jangan memuat ulang berulang-ulang */ }
+  }, 1000);
+
   window.__pineDrama = {
     apply: apply,
     setInsets: function (top, bottom) {
@@ -163,6 +216,9 @@
     setLoggedIn: function (yes) { root.setAttribute("data-pd-login", yes ? "ok" : "needed"); },
     /** Tombol kembali Android: tutup laci, lalu keluar dari pemutar. True bila sudah ditangani. */
     back: function () {
+      // Jendela login TikTok menutupi halaman: kembali = tutup jendelanya, bukan keluar aplikasi.
+      var close = q('[role="dialog"]') && q('[data-e2e="modal-close-inner-button"]');
+      if (close) { close.click(); return true; }
       if (sheetOpen()) { sheet(false); return true; }
       var exit = isEpisode() && q('[data-e2e="cinema-mode-exit"]');
       if (!exit) return false;

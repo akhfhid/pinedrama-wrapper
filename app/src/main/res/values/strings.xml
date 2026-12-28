@@ -1,8 +1,11 @@
 <resources>
     <string name="app_name">PineDrama</string>
     <string name="offline">Tidak bisa memuat halaman. Periksa koneksi internet.</string>
-    <string name="unavailable">TikTok tidak membuka halaman Short Drama untuk sesi ini. Coba lagi, atau masuk ke akun TikTok.</string>
+    <string name="unavailable">TikTok belum memberi akses Short Drama untuk sesi ini. Mulai sesi baru, lalu masuk lagi ke akunmu.</string>
+    <string name="server_error">TikTok sedang tidak bisa menampilkan halaman ini. Coba lagi sebentar lagi.</string>
     <string name="retry">Coba lagi</string>
+    <string name="login">Masuk ke TikTok</string>
+    <string name="new_session">Mulai sesi baru</string>
     <string name="exit_hint">Tekan sekali lagi untuk keluar</string>
     <string name="no_browser">Tidak ada aplikasi untuk membuka tautan ini</string>
 </resources>

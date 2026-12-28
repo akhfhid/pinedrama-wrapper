@@ -5,10 +5,11 @@ import java.net.URI
 /** Aturan URL aplikasi: apa yang dimuat di dalam, dialihkan, diblokir, atau dibuka di luar. */
 object DramaUrls {
     const val HOME = "https://www.tiktok.com/shortdrama"
+    const val LOGIN = "https://www.tiktok.com/login?redirect_url=https%3A%2F%2Fwww.tiktok.com%2Fshortdrama"
 
     enum class Action { LOAD, HOME, BLOCK, EXTERNAL }
 
-    private val LOGIN_HOSTS = listOf("accounts.google.com", "appleid.apple.com", "facebook.com")
+    private val LOGIN_HOSTS = listOf("accounts.google.com", "appleid.apple.com", "facebook.com", "line.me", "kakao.com")
     private val HOME_PATHS = setOf("", "/", "/foryou", "/explore")
 
     fun isTikTok(url: String?): Boolean = hostOf(url).let { it == "tiktok.com" || it.endsWith(".tiktok.com") }

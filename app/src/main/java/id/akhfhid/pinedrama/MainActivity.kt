@@ -1,12 +1,14 @@
 package id.akhfhid.pinedrama
 
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.os.Message
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
@@ -17,6 +19,8 @@ import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
@@ -29,6 +33,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewCompat
@@ -42,17 +47,35 @@ class MainActivity : ComponentActivity() {
     private lateinit var progress: ProgressBar
     private lateinit var errorView: LinearLayout
     private lateinit var errorText: TextView
+    private lateinit var loginButton: Button
+    private lateinit var resetButton: Button
+    private var popup: WebView? = null
     private var fullscreenView: View? = null
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
 
+    private var bars = Insets.NONE
     private var insetTop = 0
     private var insetBottom = 0
     private var lastBack = 0L
-    private var homeRedirects = 0
-    private var firstRedirectAt = 0L
+    /** Halaman drama sudah diminta tetapi belum tampil; dialihkan saat ini berarti TikTok menolaknya. */
+    private var dramaPending = false
+    private var guestResets = 0
+    private var homeVisits = 0
+    private var firstHomeVisitAt = 0L
     private var pageFailed = false
+    /** Alamatnya sudah tidak ada (404/410): "Coba lagi" kembali ke katalog, bukan ke alamat yang sama. */
+    private var pageGone = false
 
-    private val codecScript by lazy { asset("codec.js") }
+    private val codecScript by lazy {
+        // Batas resolusi: hasil pemulihan video beku (drama.js), atau 540p di HP ber-RAM kecil.
+        """(function(){
+          var cap = 0;
+          try { cap = Number(localStorage.getItem("pd-cap")) || 0; } catch (e) {}
+          cap = cap || ${if (lowMemory()) LOW_CAP else 0};
+          if (cap) window.__tiktokPcQualityCap = cap;
+        })();
+        ${asset("codec.js")}"""
+    }
     private val dramaScript by lazy {
         val css = JSONObject.quote(asset("drama.css"))
         """(function boot(){
@@ -93,6 +116,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        closePopup()
         root.removeView(web)
         web.destroy()
         super.onDestroy()
@@ -115,10 +139,11 @@ class MainActivity : ComponentActivity() {
             isClickable = true
             visibility = View.GONE
             addView(errorText)
-            addView(Button(context).apply {
-                setText(R.string.retry)
-                setOnClickListener { homeRedirects = 0; load(web.url?.takeIf(DramaUrls::isDrama) ?: DramaUrls.HOME) }
-            }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = pad })
+            loginButton = addButton(R.string.login, pad) { load(DramaUrls.LOGIN) }
+            addButton(R.string.retry, pad / 2) {
+                load(web.url?.takeIf { DramaUrls.isDrama(it) && !pageGone } ?: DramaUrls.HOME)
+            }
+            resetButton = addButton(R.string.new_session, pad / 2) { resetSession() }
         }
         root = FrameLayout(this).apply {
             addView(web, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -127,7 +152,7 @@ class MainActivity : ComponentActivity() {
         }
         setContentView(root)
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
             val density = resources.displayMetrics.density
             insetTop = (bars.top / density).toInt()
@@ -135,14 +160,47 @@ class MainActivity : ComponentActivity() {
             (progress.layoutParams as FrameLayout.LayoutParams).topMargin = bars.top
             // Keyboard (komentar, login) mendorong halaman ke atas.
             root.setPadding(bars.left, 0, bars.right, ime)
+            fitWebView(web.url)
             syncPage()
             WindowInsetsCompat.CONSUMED
         }
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
+    /** Halaman drama memakai layar penuh (CSS mengurus jaraknya); halaman lain digeser dari bilah sistem. */
+    private fun fitWebView(url: String?) {
+        val full = url == null || url == "about:blank" || DramaUrls.isDrama(url)
+        val params = web.layoutParams as FrameLayout.LayoutParams
+        val top = if (full) 0 else bars.top
+        val bottom = if (full) 0 else bars.bottom
+        if (params.topMargin == top && params.bottomMargin == bottom) return
+        params.topMargin = top
+        params.bottomMargin = bottom
+        web.layoutParams = params
+    }
+
+    private fun LinearLayout.addButton(label: Int, top: Int, onClick: () -> Unit): Button {
+        val button = Button(context).apply {
+            setText(label)
+            setOnClickListener { homeVisits = 0; guestResets = 0; onClick() }
+        }
+        addView(button, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = top })
+        return button
+    }
+
     private fun setupWebView() {
-        web.settings.apply {
+        configure(web)
+        if (documentStart) {
+            val origins = setOf("https://tiktok.com", "https://*.tiktok.com")
+            WebViewCompat.addDocumentStartJavaScript(web, codecScript, origins)
+            WebViewCompat.addDocumentStartJavaScript(web, dramaScript, origins)
+        }
+        web.webViewClient = Client()
+        web.webChromeClient = Chrome()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun configure(view: WebView) {
+        view.settings.apply {
             userAgentString = DESKTOP_UA
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -153,53 +211,84 @@ class MainActivity : ComponentActivity() {
             textZoom = 100
             allowFileAccess = false
             allowContentAccess = false
+            // Login Facebook/LINE/Kakao memakai jendela popup yang melapor balik ke halaman asal.
+            setSupportMultipleWindows(true)
+            javaScriptCanOpenWindowsAutomatically = true
         }
-        CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
-        if (documentStart) {
-            val origins = setOf("https://tiktok.com", "https://*.tiktok.com")
-            WebViewCompat.addDocumentStartJavaScript(web, codecScript, origins)
-            WebViewCompat.addDocumentStartJavaScript(web, dramaScript, origins)
-        }
-        web.webViewClient = Client()
-        web.webChromeClient = Chrome()
+        CookieManager.getInstance().setAcceptThirdPartyCookies(view, true)
+    }
+
+    private fun lowMemory(): Boolean {
+        val manager = getSystemService(ActivityManager::class.java)
+        val info = ActivityManager.MemoryInfo().also(manager::getMemoryInfo)
+        return manager.isLowRamDevice || info.totalMem <= 4_608L * 1024 * 1024
     }
 
     private val documentStart get() = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
 
     private fun load(url: String) {
         pageFailed = false
+        pageGone = false
+        errorView.visibility = View.GONE
+        dramaPending = DramaUrls.isDrama(url)
         web.loadUrl(url, mapOf("Accept-Language" to "id-ID,id;q=0.9,en;q=0.7"))
     }
 
-    /** TikTok kadang mengalihkan ke beranda umum; kembalikan ke drama, tapi jangan berputar terus. */
-    private fun redirectHome() {
+    /**
+     * Tiba di beranda umum TikTok. Setelah login itu wajar: lanjutkan ke drama.
+     *
+     * Bila terjadi saat membuka drama, TikTok menandai sesi ini tanpa akses Short Drama. Tandanya
+     * melekat di cookie, jadi memuat ulang saja selalu gagal; sesi tamu perlu dimulai dari awal.
+     */
+    private fun onGenericHome() {
         val now = SystemClock.elapsedRealtime()
-        if (now - firstRedirectAt > 30_000) { firstRedirectAt = now; homeRedirects = 0 }
-        if (++homeRedirects > 3) { showError(R.string.unavailable); return }
-        load(DramaUrls.HOME)
+        if (now - firstHomeVisitAt > 60_000) { firstHomeVisitAt = now; homeVisits = 0 }
+        val refused = dramaPending
+        dramaPending = false
+        when {
+            ++homeVisits > 8 -> showError(R.string.unavailable)
+            !refused -> load(DramaUrls.HOME)
+            !loggedIn() && guestResets < 3 -> { guestResets++; resetSession() }
+            else -> showError(R.string.unavailable)
+        }
+    }
+
+    private fun resetSession() {
+        web.stopLoading()
+        WebStorage.getInstance().deleteAllData()
+        CookieManager.getInstance().removeAllCookies {
+            CookieManager.getInstance().flush()
+            load(DramaUrls.HOME)
+        }
     }
 
     private fun showError(message: Int) {
+        val refused = message == R.string.unavailable
         errorText.setText(message)
+        loginButton.visibility = if (refused && !loggedIn()) View.VISIBLE else View.GONE
+        resetButton.visibility = if (refused) View.VISIBLE else View.GONE
         errorView.visibility = View.VISIBLE
         progress.visibility = View.GONE
     }
 
+    private fun loggedIn() = CookieManager.getInstance().getCookie(DramaUrls.HOME).orEmpty()
+        .split(';').any { it.trim().startsWith("sessionid=") && it.substringAfter('=').isNotBlank() }
+
     private fun syncPage() {
-        val loggedIn = CookieManager.getInstance().getCookie(DramaUrls.HOME).orEmpty()
-            .split(';').any { it.trim().startsWith("sessionid=") && it.substringAfter('=').isNotBlank() }
         web.evaluateJavascript(
-            "window.__pineDrama&&(__pineDrama.setInsets($insetTop,$insetBottom),__pineDrama.setLoggedIn($loggedIn))", null
+            "window.__pineDrama&&(__pineDrama.setInsets($insetTop,$insetBottom),__pineDrama.setLoggedIn(${loggedIn()}))", null
         )
     }
 
     private fun goBack() {
         if (fullscreenView != null) { hideFullscreen(); return }
+        popup?.let { if (it.canGoBack()) it.goBack() else closePopup(); return }
+        if (errorView.visibility == View.VISIBLE) { confirmExit(); return }
         web.evaluateJavascript("!!(window.__pineDrama&&__pineDrama.back())") { handled ->
             val url = web.url
             when {
                 handled == "true" -> Unit
-                DramaUrls.isDrama(url) && !url.orEmpty().contains("/episode/") || errorView.visibility == View.VISIBLE -> confirmExit()
+                DramaUrls.isDrama(url) && !url.orEmpty().contains("/episode/") -> confirmExit()
                 web.canGoBack() -> web.goBack()
                 else -> load(DramaUrls.HOME)
             }
@@ -228,6 +317,13 @@ class MainActivity : ComponentActivity() {
         fullscreenCallback = null
     }
 
+    private fun closePopup() {
+        val view = popup ?: return
+        popup = null
+        root.removeView(view)
+        view.destroy()
+    }
+
     private fun dramaLink(intent: Intent?): String? = intent?.dataString?.takeIf(DramaUrls::isDrama)
 
     private fun asset(name: String) = assets.open(name).bufferedReader().use { it.readText() }
@@ -238,7 +334,7 @@ class MainActivity : ComponentActivity() {
             val url = request.url.toString()
             when (DramaUrls.decide(url)) {
                 DramaUrls.Action.LOAD -> return false
-                DramaUrls.Action.HOME -> redirectHome()
+                DramaUrls.Action.HOME -> view.post { onGenericHome() }
                 DramaUrls.Action.EXTERNAL -> if (request.hasGesture()) openExternal(url)
                 DramaUrls.Action.BLOCK -> Unit
             }
@@ -247,6 +343,7 @@ class MainActivity : ComponentActivity() {
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             pageFailed = false
+            if (!DramaUrls.isDrama(url) && !DramaUrls.isGenericHome(url)) dramaPending = false
             if (!documentStart && DramaUrls.isTikTok(url)) {
                 view.evaluateJavascript(codecScript, null)
                 view.evaluateJavascript(dramaScript, null)
@@ -257,14 +354,28 @@ class MainActivity : ComponentActivity() {
 
         override fun onPageFinished(view: WebView, url: String?) {
             if (!documentStart && DramaUrls.isTikTok(url)) view.evaluateJavascript(dramaScript, null)
-            if (!pageFailed && !DramaUrls.isGenericHome(url)) errorView.visibility = View.GONE
             syncPage()
+            // Cadangan untuk balasan error tanpa isi: WebView memakai halaman bawaannya, layarnya hitam saja.
+            view.evaluateJavascript("location.protocol") {
+                if (it == "\"chrome-error:\"" && errorView.visibility != View.VISIBLE) showError(R.string.server_error)
+            }
         }
 
         // Juga terpanggil saat TikTok pindah halaman lewat history API.
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+            fitWebView(url)
             view.keepScreenOn = DramaUrls.isDrama(url) && url.orEmpty().contains("/episode/")
-            if (DramaUrls.isGenericHome(url)) view.post { redirectHome() }
+            if (DramaUrls.isDrama(url)) { dramaPending = false; guestResets = 0 }
+            if (DramaUrls.isGenericHome(url)) view.post { onGenericHome() }
+            syncPage()
+        }
+
+        // 4xx lain dibiarkan: TikTok bisa memakainya untuk halaman verifikasi yang harus tetap terlihat.
+        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+            if (!request.isForMainFrame || !DramaUrls.isTikTok(request.url.toString())) return
+            val status = response.statusCode
+            pageGone = status == 404 || status == 410
+            if (pageGone || status >= 500) showError(R.string.server_error)
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -280,10 +391,59 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Popup login tetap di dalam; tautan lain dikembalikan ke jendela utama atau browser. */
+    private inner class PopupClient : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            if (!request.isForMainFrame) return false
+            val url = request.url.toString()
+            val action = DramaUrls.decide(url)
+            if (action == DramaUrls.Action.LOAD && !DramaUrls.isDrama(url)) return false
+            view.post {
+                closePopup()
+                when (action) {
+                    DramaUrls.Action.LOAD -> load(url)
+                    DramaUrls.Action.HOME -> load(DramaUrls.HOME)
+                    DramaUrls.Action.EXTERNAL -> openExternal(url)
+                    DramaUrls.Action.BLOCK -> Unit
+                }
+            }
+            return true
+        }
+
+        override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+            if (url != null && url != "about:blank") view.visibility = View.VISIBLE
+        }
+
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            closePopup()
+            return true
+        }
+    }
+
     private inner class Chrome : WebChromeClient() {
         override fun onProgressChanged(view: WebView, newProgress: Int) {
             progress.progress = newProgress
             progress.visibility = if (newProgress < 100) View.VISIBLE else View.GONE
+        }
+
+        override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
+            if (!isUserGesture) return false
+            closePopup()
+            val window = WebView(this@MainActivity).also(::configure)
+            window.webViewClient = PopupClient()
+            window.webChromeClient = object : WebChromeClient() {
+                override fun onCloseWindow(window: WebView) = closePopup()
+            }
+            // Baru ditampilkan setelah jelas isinya halaman login, bukan tautan keluar.
+            window.visibility = View.INVISIBLE
+            popup = window
+            root.addView(window, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply {
+                topMargin = bars.top
+                bottomMargin = bars.bottom
+            })
+            (resultMsg.obj as WebView.WebViewTransport).webView = window
+            resultMsg.sendToTarget()
+            return true
         }
 
         override fun onShowCustomView(view: View, callback: CustomViewCallback) {
@@ -297,6 +457,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private companion object {
+        const val LOW_CAP = 540
         const val DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
             "(KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
     }

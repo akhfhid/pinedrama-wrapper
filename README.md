@@ -8,7 +8,8 @@ langsung di WebView, dengan tata letak yang disesuaikan untuk layar HP. Bukan ap
 - Laci bawah untuk daftar episode dan komentar
 - Beranda umum TikTok (`/foryou`, `/explore`) dialihkan kembali ke drama
 
-TikTok mewajibkan login untuk menonton. Pakai QR, nomor HP, atau email;
+TikTok mewajibkan login untuk menonton. Pakai nomor HP atau email (QR perlu
+dipindai dari HP lain);
 Google biasanya menolak login dari dalam WebView.
 
 ## Build

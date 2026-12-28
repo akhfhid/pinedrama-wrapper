@@ -20,6 +20,9 @@ class DramaUrlsTest {
     }
 
     @Test fun loginIsAllowed() {
+        assertEquals(Action.LOAD, DramaUrls.decide(DramaUrls.LOGIN))
+        assertFalse(DramaUrls.isGenericHome(DramaUrls.LOGIN))
+        assertEquals(Action.LOAD, DramaUrls.decide("https://access.line.me/oauth2/v2.1/authorize"))
         assertEquals(Action.LOAD, DramaUrls.decide("https://www.tiktok.com/login/phone-or-email"))
         assertEquals(Action.LOAD, DramaUrls.decide("https://accounts.google.com/o/oauth2/auth?x=a|b"))
     }
