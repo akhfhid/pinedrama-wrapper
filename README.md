@@ -1,3 +1,5 @@
+<img src="desain/pinedrama-logo.png" width="112" alt="Logo PineDrama">
+
 # PineDrama Wrapper (Android)
 
 Aplikasi Android ringan yang membuka katalog mini drama TikTok (`tiktok.com/shortdrama`)
@@ -12,6 +14,26 @@ TikTok mewajibkan login untuk menonton. Kalau aplikasi TikTok terpasang di HP ya
 sama, pilih **Masuk lewat aplikasi TikTok** lalu setujui di sana; cara ini juga untuk
 akun yang dibuat dengan Google. Selain itu bisa memakai nomor HP atau email.
 Login Google langsung tidak tersedia karena Google menolaknya di dalam WebView.
+
+## Tampilan v0.5.1
+
+Rancangan tampilan baru. Kodenya sedang dikerjakan; rilis yang tersedia masih memakai tampilan lama.
+
+| Pembuka | Buka drama |
+|---|---|
+| <img src="desain/gambar/animasi-pembuka.gif" width="240" alt="Tirai panggung terbuka lalu Beranda muncul"> | <img src="desain/gambar/animasi-buka-drama.gif" width="240" alt="Poster membesar menjadi halaman drama, lalu pemutar dan daftar episode"> |
+
+| Beranda | Terang | Cari | Detail |
+|---|---|---|---|
+| <img src="desain/gambar/beranda-gelap.webp" width="180" alt="Beranda tema gelap"> | <img src="desain/gambar/beranda-terang.webp" width="180" alt="Beranda tema terang"> | <img src="desain/gambar/hasil-cari.webp" width="180" alt="Hasil pencarian"> | <img src="desain/gambar/detail-gelap.webp" width="180" alt="Halaman drama"> |
+
+| Pemutar | Episode | Pilih suara | Daftarku |
+|---|---|---|---|
+| <img src="desain/gambar/pemutar.webp" width="180" alt="Pemutar video"> | <img src="desain/gambar/daftar-episode.webp" width="180" alt="Daftar episode"> | <img src="desain/gambar/pilih-bahasa.webp" width="180" alt="Pilihan bahasa suara"> | <img src="desain/gambar/daftarku.webp" width="180" alt="Daftar drama tersimpan"> |
+
+Berkas asli ada di [`desain/`](desain): `PineDrama.figcraft` (layar dan animasi),
+`pinedrama-logo.vectorcraft`/`.svg`/`.png` (logo), dan dua video animasi.
+Poster drama pada gambar hanya contoh isi dan tetap milik pembuatnya.
 
 ## Build
 
