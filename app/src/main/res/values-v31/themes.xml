@@ -1,0 +1,9 @@
+<resources>
+    <!-- Layar pembuka bawaan Android cukup polos: tirainya langsung menyusul. -->
+    <style name="Theme.PineDrama" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/curtain</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:windowSplashScreenBackground">@color/curtain</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+    </style>
+</resources>

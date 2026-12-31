@@ -45,4 +45,13 @@ class DramaUrlsTest {
         assertEquals(Action.EXTERNAL, DramaUrls.decide("https://tiktok.com.evil.example/foryou"))
         assertEquals(Action.EXTERNAL, DramaUrls.decide("https://notfacebook.com/"))
     }
+
+    @Test fun setelahLoginKembaliKeEpisodeYangDipilih() {
+        val episode = "https://www.tiktok.com/shortdrama/episode/123/4"
+        val login = "https://www.tiktok.com/login/qrcode?lang=id&redirect_url="
+        assertEquals(episode, DramaUrls.afterLogin(login + "https%3A%2F%2Fwww.tiktok.com%2Fshortdrama%2Fepisode%2F123%2F4"))
+        assertEquals(DramaUrls.HOME, DramaUrls.afterLogin(login + "https%3A%2F%2Fcontoh.com%2Fshortdrama"))
+        assertEquals(DramaUrls.HOME, DramaUrls.afterLogin(login + "%zz"))
+        assertEquals(DramaUrls.HOME, DramaUrls.afterLogin(null))
+    }
 }

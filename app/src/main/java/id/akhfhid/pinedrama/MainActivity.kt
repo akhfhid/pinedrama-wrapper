@@ -2,14 +2,21 @@ package id.akhfhid.pinedrama
 
 import android.annotation.SuppressLint
 import android.app.ActivityManager
+import android.app.PictureInPictureParams
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Message
 import android.os.SystemClock
+import android.util.Base64
+import android.util.Log
+import android.util.Rational
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -36,6 +43,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONObject
@@ -49,6 +59,11 @@ class MainActivity : ComponentActivity() {
     private lateinit var errorText: TextView
     private lateinit var loginButton: Button
     private lateinit var resetButton: Button
+    private lateinit var waitView: TextView
+    private lateinit var texts: AppText
+    private var curtain: CurtainView? = null
+    private var lightPage = false
+    private var pageScript: ScriptHandler? = null
     private var popup: WebView? = null
     private var fullscreenView: View? = null
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
@@ -65,6 +80,9 @@ class MainActivity : ComponentActivity() {
     private var pageFailed = false
     /** Alamatnya sudah tidak ada (404/410): "Coba lagi" kembali ke katalog, bukan ke alamat yang sama. */
     private var pageGone = false
+    /** Pengguna sedang menyetujui login di aplikasi TikTok; berisi batas waktu menunggunya. */
+    private var waitUntil = 0L
+    private val loginCheck = Runnable { checkLogin() }
 
     private val codecScript by lazy {
         // Batas resolusi: hasil pemulihan video beku (drama.js), atau 540p di HP ber-RAM kecil.
@@ -76,22 +94,34 @@ class MainActivity : ComponentActivity() {
         })();
         ${asset("codec.js")}"""
     }
-    private val dramaScript by lazy {
-        val css = JSONObject.quote(asset("drama.css"))
-        """(function boot(){
-          if (!document.documentElement) { setTimeout(boot, 0); return; }
-          if (window.top === window && !document.getElementById("pd-style")) {
-            var s = document.createElement("style"); s.id = "pd-style"; s.textContent = $css;
+    /** Tampilan PineDrama: penyesuaian halaman TikTok, lalu Beranda dan kontrol pemutar milik sendiri. */
+    private val interfaceScript by lazy {
+        val logo = "data:image/webp;base64," + Base64.encodeToString(assets.open("logo.webp").use { it.readBytes() }, Base64.NO_WRAP)
+        val ui = asset("ui.js")
+            .replace("\"%CSS%\"", JSONObject.quote(asset("ui.css")))
+            .replace("\"%LOGO%\"", JSONObject.quote(logo))
+        """if (window.top === window && !document.getElementById("pd-style")) {
+            var s = document.createElement("style"); s.id = "pd-style"; s.textContent = ${JSONObject.quote(asset("drama.css"))};
             (document.head || document.documentElement).appendChild(s);
           }
           ${asset("drama.js")}
+          $ui"""
+    }
+    private fun dramaScript(): String {
+        val version = packageManager.getPackageInfo(packageName, 0).versionName
+        return """(function boot(){
+          if (!document.documentElement) { setTimeout(boot, 0); return; }
+          window.__pdVersion = ${JSONObject.quote(version)}; window.__pdNight = ${night()}; window.__pdI18n = ${texts.script()};
+          $interfaceScript
         })();"""
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        texts = appText()
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         buildViews()
+        if (savedInstanceState == null) openCurtain()
         setupWebView()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = goBack()
@@ -105,7 +135,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
-        web.onPause()
+        // Selama menunggu persetujuan, halaman login harus tetap bertanya ke TikTok.
+        if (waitUntil == 0L) web.onPause()
         CookieManager.getInstance().flush()
         super.onPause()
     }
@@ -113,9 +144,23 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         web.onResume()
+        if (waitUntil != 0L) checkLogin()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        addPageScript()
+        syncPage()
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        waitView.visibility = if (isInPictureInPictureMode) View.VISIBLE else View.GONE
+        if (!isInPictureInPictureMode) keepWebSize(false)
     }
 
     override fun onDestroy() {
+        web.removeCallbacks(loginCheck)
         closePopup()
         root.removeView(web)
         web.destroy()
@@ -123,7 +168,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun buildViews() {
-        web = WebView(this).apply { setBackgroundColor(Color.BLACK) }
+        web = WebView(this).apply { setBackgroundColor(getColor(R.color.background)) }
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
         errorText = TextView(this).apply {
             setTextColor(Color.WHITE)
@@ -135,23 +180,34 @@ class MainActivity : ComponentActivity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(pad, pad, pad, pad)
-            setBackgroundColor(Color.BLACK)
+            setBackgroundColor(getColor(R.color.background))
             isClickable = true
             visibility = View.GONE
             addView(errorText)
-            loginButton = addButton(R.string.login, pad) { load(DramaUrls.LOGIN) }
-            addButton(R.string.retry, pad / 2) {
+            loginButton = addButton("signIn", pad) { load(DramaUrls.LOGIN) }
+            addButton("retry", pad / 2) {
                 load(web.url?.takeIf { DramaUrls.isDrama(it) && !pageGone } ?: DramaUrls.HOME)
             }
-            resetButton = addButton(R.string.new_session, pad / 2) { resetSession() }
+            resetButton = addButton("newSession", pad / 2) { resetSession() }
+        }
+        waitView = TextView(this).apply {
+            text = texts["waiting"]
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setPadding(pad / 2, pad / 2, pad / 2, pad / 2)
+            setTextColor(Color.WHITE)
+            setBackgroundColor(getColor(R.color.background))
+            visibility = View.GONE
         }
         root = FrameLayout(this).apply {
             addView(web, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(errorView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(progress, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
+            addView(waitView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         }
         setContentView(root)
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            if (isInPictureInPictureMode) return@setOnApplyWindowInsetsListener WindowInsetsCompat.CONSUMED
             bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
             val density = resources.displayMetrics.density
@@ -178,21 +234,94 @@ class MainActivity : ComponentActivity() {
         web.layoutParams = params
     }
 
-    private fun LinearLayout.addButton(label: Int, top: Int, onClick: () -> Unit): Button {
+    private fun LinearLayout.addButton(label: String, top: Int, onClick: () -> Unit): Button {
+        val density = resources.displayMetrics.density
         val button = Button(context).apply {
-            setText(label)
+            text = texts[label]
+            isAllCaps = false
+            textSize = 15f
+            stateListAnimator = null
+            setTextColor(getColor(if (label == "retry") R.color.on_accent else R.color.accent))
+            background = GradientDrawable().apply {
+                cornerRadius = 26 * density
+                setColor(getColor(if (label == "retry") R.color.accent else R.color.surface))
+            }
+            setPadding((24 * density).toInt(), 0, (24 * density).toInt(), 0)
             setOnClickListener { homeVisits = 0; guestResets = 0; onClick() }
         }
-        addView(button, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = top })
+        addView(button, LinearLayout.LayoutParams(WRAP_CONTENT, (52 * density).toInt()).apply { topMargin = top })
         return button
+    }
+
+    /* ---------- Bahasa, tema, dan pesan dari halaman ---------- */
+
+    private val settings get() = getSharedPreferences("app", MODE_PRIVATE)
+
+    private fun appText(): AppText {
+        val locales = resources.configuration.locales
+        return AppText(asset("i18n.json"), settings.getString("lang", "").orEmpty(), (0 until locales.size()).map { locales[it].toLanguageTag() })
+    }
+
+    private fun night() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+
+    private fun addPageScript() {
+        if (!documentStart) return
+        pageScript?.remove()
+        pageScript = WebViewCompat.addDocumentStartJavaScript(web, dramaScript(), TIKTOK_ORIGINS)
+    }
+
+    private fun onPageMessage(message: String) {
+        when {
+            message == "ready" -> whenDrawn { closeCurtain() }
+            message == "bars-dark" || message == "bars-light" -> {
+                lightPage = message == "bars-light"
+                paintBars()
+            }
+            message == "logout" -> resetSession()
+            message.startsWith("lang:") -> {
+                settings.edit().putString("lang", message.substringAfter(':')).commit()
+                recreate()
+            }
+        }
+    }
+
+    /** Ikon jam dan baterai gelap di halaman terang; di atas tirai selalu putih. */
+    private fun paintBars() = WindowInsetsControllerCompat(window, root).run {
+        isAppearanceLightStatusBars = lightPage && curtain == null
+        isAppearanceLightNavigationBars = lightPage && curtain == null
+    }
+
+    private fun openCurtain() {
+        val view = CurtainView(this, texts["loading"])
+        curtain = view
+        root.addView(view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        // Jaring pengaman kalau halaman tidak pernah melapor siap.
+        view.postDelayed({ closeCurtain() }, 15_000)
+    }
+
+    /** Halaman bisa sudah siap tetapi belum tergambar; tirai yang dibuka saat itu memperlihatkan layar kosong. */
+    private fun whenDrawn(then: () -> Unit) = web.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
+        override fun onComplete(requestId: Long) = then()
+    })
+
+    private fun closeCurtain() {
+        val view = curtain ?: return
+        curtain = null
+        paintBars()
+        window.setBackgroundDrawableResource(R.color.background)
+        view.leave { root.removeView(view) }
     }
 
     private fun setupWebView() {
         configure(web)
         if (documentStart) {
-            val origins = setOf("https://tiktok.com", "https://*.tiktok.com")
-            WebViewCompat.addDocumentStartJavaScript(web, codecScript, origins)
-            WebViewCompat.addDocumentStartJavaScript(web, dramaScript, origins)
+            WebViewCompat.addDocumentStartJavaScript(web, codecScript, TIKTOK_ORIGINS)
+            addPageScript()
+        }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(web, "pdHost", setOf("https://www.tiktok.com")) { _, message, _, mainFrame, _ ->
+                if (mainFrame) message.data?.let(::onPageMessage)
+            }
         }
         web.webViewClient = Client()
         web.webChromeClient = Chrome()
@@ -231,7 +360,7 @@ class MainActivity : ComponentActivity() {
         pageGone = false
         errorView.visibility = View.GONE
         dramaPending = DramaUrls.isDrama(url)
-        web.loadUrl(url, mapOf("Accept-Language" to "id-ID,id;q=0.9,en;q=0.7"))
+        web.loadUrl(url, mapOf("Accept-Language" to "${texts.lang},en;q=0.7"))
     }
 
     /**
@@ -246,25 +375,29 @@ class MainActivity : ComponentActivity() {
         val refused = dramaPending
         dramaPending = false
         when {
-            ++homeVisits > 8 -> showError(R.string.unavailable)
+            ++homeVisits > 8 -> showError("unavailable")
             !refused -> load(DramaUrls.HOME)
             !loggedIn() && guestResets < 3 -> { guestResets++; resetSession() }
-            else -> showError(R.string.unavailable)
+            else -> showError("unavailable")
         }
     }
 
+    /** Keluar dari sesi TikTok. Simpanan, riwayat, dan pilihan milik PineDrama tetap ada kalau halamannya bisa ditanya. */
     private fun resetSession() {
-        web.stopLoading()
-        WebStorage.getInstance().deleteAllData()
-        CookieManager.getInstance().removeAllCookies {
-            CookieManager.getInstance().flush()
-            load(DramaUrls.HOME)
+        web.evaluateJavascript("!!(window.__pineDrama&&__pineDrama.clearStorage())") { kept ->
+            web.stopLoading()
+            if (kept != "true") WebStorage.getInstance().deleteAllData()
+            CookieManager.getInstance().removeAllCookies {
+                CookieManager.getInstance().flush()
+                load(DramaUrls.HOME)
+            }
         }
     }
 
-    private fun showError(message: Int) {
-        val refused = message == R.string.unavailable
-        errorText.setText(message)
+    private fun showError(message: String) {
+        closeCurtain()
+        val refused = message == "unavailable"
+        errorText.text = texts[message]
         loginButton.visibility = if (refused && !loggedIn()) View.VISIBLE else View.GONE
         resetButton.visibility = if (refused) View.VISIBLE else View.GONE
         errorView.visibility = View.VISIBLE
@@ -276,7 +409,8 @@ class MainActivity : ComponentActivity() {
 
     private fun syncPage() {
         web.evaluateJavascript(
-            "window.__pineDrama&&(__pineDrama.setInsets($insetTop,$insetBottom),__pineDrama.setLoggedIn(${loggedIn()}))", null
+            "window.__pineDrama&&(__pineDrama.setInsets($insetTop,$insetBottom),__pineDrama.setLoggedIn(${loggedIn()})," +
+                "__pineDrama.ui&&__pineDrama.ui.setNight(${night()}))", null
         )
     }
 
@@ -299,27 +433,86 @@ class MainActivity : ComponentActivity() {
         val now = SystemClock.elapsedRealtime()
         if (now - lastBack < 2000) { finish(); return }
         lastBack = now
-        Toast.makeText(this, R.string.exit_hint, Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, texts["exitHint"], Toast.LENGTH_SHORT).show()
     }
+
+    /* ---------- Login lewat aplikasi TikTok ---------- */
 
     /** Langsung ke aplikasi TikTok: di browser tautan ini hanya menampilkan petunjuk memindai. */
     private fun openInTikTok(url: String) {
-        for (app in TIKTOK_APPS) {
-            try {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(app))
-                return
-            } catch (_: ActivityNotFoundException) {
-                // Coba varian berikutnya.
-            }
+        val app = TIKTOK_APPS.firstOrNull { tikTokIntent(url, it).resolveActivity(packageManager) != null }
+        if (app == null) {
+            Toast.makeText(this, texts["noTikTok"], Toast.LENGTH_LONG).show()
+            return
         }
-        Toast.makeText(this, R.string.no_tiktok, Toast.LENGTH_LONG).show()
+        waitUntil = SystemClock.elapsedRealtime() + LOGIN_WAIT_MS
+        shrink()
+        try {
+            startActivity(tikTokIntent(url, app))
+        } catch (_: ActivityNotFoundException) {
+            waitUntil = 0
+            comeBack()
+            Toast.makeText(this, texts["noTikTok"], Toast.LENGTH_LONG).show()
+            return
+        }
+        web.postDelayed(loginCheck, 1000)
+    }
+
+    private fun tikTokIntent(url: String, app: String) = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(app).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+    /**
+     * Mengecilkan PineDrama jadi jendela kecil selama TikTok terbuka. Android melarang aplikasi di latar
+     * belakang tampil sendiri; aplikasi yang masih terlihat boleh, dan halaman loginnya juga tetap berjalan.
+     */
+    private fun shrink() {
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+        keepWebSize(true)
+        val entered = try {
+            enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(4, 3)).build())
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "Jendela kecil ditolak", e)
+            false
+        }
+        if (!entered) keepWebSize(false)
+    }
+
+    /** Halaman login tidak ikut menyusut di jendela kecil, supaya TikTok tidak menyusun ulang isinya. */
+    private fun keepWebSize(fixed: Boolean) {
+        val params = web.layoutParams as FrameLayout.LayoutParams
+        params.width = if (fixed) web.width else MATCH_PARENT
+        params.height = if (fixed) web.height else MATCH_PARENT
+        web.layoutParams = params
+    }
+
+    private fun checkLogin() {
+        web.removeCallbacks(loginCheck)
+        if (waitUntil == 0L) return
+        if (loggedIn()) {
+            waitUntil = 0
+            CookieManager.getInstance().flush()
+            comeBack()
+            // Biasanya TikTok pindah sendiri ke katalog; kalau tidak, bantu.
+            web.postDelayed({ if (DramaUrls.isDrama(web.url)) syncPage() else load(DramaUrls.afterLogin(web.url)) }, 2500)
+        } else if (SystemClock.elapsedRealtime() > waitUntil) {
+            waitUntil = 0
+        } else {
+            web.postDelayed(loginCheck, 1000)
+        }
+    }
+
+    private fun comeBack() {
+        if (!isInPictureInPictureMode && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        startActivity(Intent(this, MainActivity::class.java).addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        ))
     }
 
     private fun openExternal(url: String) {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
         } catch (_: ActivityNotFoundException) {
-            Toast.makeText(this, R.string.no_browser, Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, texts["noBrowser"], Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -360,21 +553,27 @@ class MainActivity : ComponentActivity() {
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             pageFailed = false
+            // Halaman login digeser dari bilah sistem, jadi di balik jam ada latar gelap milik aplikasi.
+            if (!DramaUrls.isDrama(url)) { lightPage = false; paintBars() }
             if (!DramaUrls.isDrama(url) && !DramaUrls.isGenericHome(url)) dramaPending = false
             if (!documentStart && DramaUrls.isTikTok(url)) {
                 view.evaluateJavascript(codecScript, null)
-                view.evaluateJavascript(dramaScript, null)
+                view.evaluateJavascript(dramaScript(), null)
             }
         }
 
-        override fun onPageCommitVisible(view: WebView, url: String?) = syncPage()
+        override fun onPageCommitVisible(view: WebView, url: String?) {
+            syncPage()
+            // Beranda melapor sendiri kalau isinya siap; halaman lain (tautan episode, login) langsung ditampilkan.
+            if (!DramaUrls.isDrama(url) || url.orEmpty().contains("/episode/")) whenDrawn { closeCurtain() }
+        }
 
         override fun onPageFinished(view: WebView, url: String?) {
-            if (!documentStart && DramaUrls.isTikTok(url)) view.evaluateJavascript(dramaScript, null)
+            if (!documentStart && DramaUrls.isTikTok(url)) view.evaluateJavascript(dramaScript(), null)
             syncPage()
             // Cadangan untuk balasan error tanpa isi: WebView memakai halaman bawaannya, layarnya hitam saja.
             view.evaluateJavascript("location.protocol") {
-                if (it == "\"chrome-error:\"" && errorView.visibility != View.VISIBLE) showError(R.string.server_error)
+                if (it == "\"chrome-error:\"" && errorView.visibility != View.VISIBLE) showError("serverError")
             }
         }
 
@@ -392,13 +591,13 @@ class MainActivity : ComponentActivity() {
             if (!request.isForMainFrame || !DramaUrls.isTikTok(request.url.toString())) return
             val status = response.statusCode
             pageGone = status == 404 || status == 410
-            if (pageGone || status >= 500) showError(R.string.server_error)
+            if (pageGone || status >= 500) showError("serverError")
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
             if (!request.isForMainFrame) return
             pageFailed = true
-            showError(R.string.offline)
+            showError("offline")
         }
 
         // Tanpa ini aplikasi ikut mati saat proses WebView kehabisan memori.
@@ -440,7 +639,8 @@ class MainActivity : ComponentActivity() {
     private inner class Chrome : WebChromeClient() {
         override fun onProgressChanged(view: WebView, newProgress: Int) {
             progress.progress = newProgress
-            progress.visibility = if (newProgress < 100) View.VISIBLE else View.GONE
+            // Beranda dan pemutar punya tanda memuat sendiri.
+            progress.visibility = if (newProgress < 100 && !DramaUrls.isDrama(view.url)) View.VISIBLE else View.GONE
         }
 
         override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
@@ -474,7 +674,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private companion object {
+        const val TAG = "PineDrama"
         const val LOW_CAP = 540
+        const val LOGIN_WAIT_MS = 10 * 60_000L
+        val TIKTOK_ORIGINS = setOf("https://tiktok.com", "https://*.tiktok.com")
         /** Asia Tenggara, global, lalu versi Lite. */
         val TIKTOK_APPS = listOf(
             "com.ss.android.ugc.trill", "com.zhiliaoapp.musically", "com.tiktok.lite.go", "com.zhiliaoapp.musically.go"

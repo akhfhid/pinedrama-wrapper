@@ -2,22 +2,29 @@
 
 # PineDrama Wrapper (Android)
 
-Aplikasi Android ringan yang membuka katalog mini drama TikTok (`tiktok.com/shortdrama`)
-langsung di WebView, dengan tata letak yang disesuaikan untuk layar HP. Bukan aplikasi resmi.
+Aplikasi Android ringan untuk menonton mini drama TikTok (`tiktok.com/shortdrama`) dengan
+tampilan sendiri yang enak dipakai di HP. Bukan aplikasi resmi.
 
-- Katalog dua kolom, filter, peringkat, dan riwayat tontonan bawaan TikTok
-- Pemutar layar penuh; geser atas/bawah untuk ganti episode
-- Laci bawah untuk daftar episode dan komentar
-- Beranda umum TikTok (`/foryou`, `/explore`) dialihkan kembali ke drama
+- Beranda, pencarian judul dan cerita, filter tema, dan filter bahasa suara
+- Pemutar layar penuh dengan daftar episode, subtitle, komentar, dan lanjut otomatis
+- Daftar simpanan dan riwayat tontonan
+- Tema gelap dan terang, bisa ikut pengaturan HP
+- Bahasa aplikasi ikut bahasa HP: 24 bahasa, selebihnya memakai bahasa Inggris
+
+**[Unduh APK terbaru](https://github.com/akhfhid/pinedrama-wrapper/releases/latest)** ·
+**[Gabung channel Telegram](https://t.me/fourversecv)** untuk kabar terbaru
 
 TikTok mewajibkan login untuk menonton. Kalau aplikasi TikTok terpasang di HP yang
-sama, pilih **Masuk lewat aplikasi TikTok** lalu setujui di sana; cara ini juga untuk
-akun yang dibuat dengan Google. Selain itu bisa memakai nomor HP atau email.
+sama, pilih **Masuk lewat aplikasi TikTok** lalu setujui di sana. Selama menunggu,
+PineDrama mengecil di pojok layar dan membesar lagi sendiri setelah disetujui. Cara ini
+juga untuk akun yang dibuat dengan Google. Selain itu bisa memakai nomor HP atau email.
 Login Google langsung tidak tersedia karena Google menolaknya di dalam WebView.
+
+Mengunduh episode tidak tersedia karena hampir semua pembuat drama mematikannya.
 
 ## Tampilan v0.5.1
 
-Rancangan tampilan baru. Kodenya sedang dikerjakan; rilis yang tersedia masih memakai tampilan lama.
+Gambar di bawah adalah rancangannya; isi dan sedikit detail di aplikasi bisa berbeda.
 
 | Pembuka | Buka drama |
 |---|---|
@@ -49,6 +56,12 @@ Tanpa berkas itu APK rilis tidak ditandatangani.
 ## Struktur
 
 - `DramaUrls.kt`: aturan URL (dimuat, dialihkan, diblokir, dibuka di luar)
-- `MainActivity.kt`: WebView, tombol kembali, layar error
-- `assets/drama.js`, `drama.css`: penyesuaian tampilan. Kalau TikTok mengubah halamannya, perbaiki di sini
+- `MainActivity.kt`: WebView, tombol kembali, layar error, login lewat aplikasi TikTok
+- `AppText.kt`, `assets/i18n.json`: pilihan bahasa dan semua teks aplikasi
+- `CurtainView.kt`: animasi pembuka
+- `assets/ui.js`, `ui.css`: Beranda, Cari, Detail, Daftarku, Akun, dan kontrol pemutar
+- `assets/drama.js`, `drama.css`: penyesuaian halaman TikTok di bawahnya. Kalau TikTok mengubah halamannya, perbaiki di sini
 - `assets/codec.js`: memaksa H.264 agar video tidak membeku (dari tiktok-pc-wrapper)
+
+Terjemahan selain Indonesia dan Inggris belum diperiksa penutur aslinya; koreksi untuk
+`i18n.json` diterima.

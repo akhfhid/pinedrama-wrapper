@@ -8,3 +8,5 @@ local.properties
 *.jks
 .env
 keystore.properties
+hs_err_pid*.log
+replay_pid*.log

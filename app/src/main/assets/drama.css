@@ -6,7 +6,7 @@
 html[data-pd-route="library"]:not([data-pd-ready])::after,
 html[data-pd-route="episode"]:not([data-pd-ready])::after {
   content: ""; position: fixed; left: 50%; top: 50%; width: 36px; height: 36px; margin: -18px 0 0 -18px;
-  border: 3px solid rgba(255,255,255,.2); border-top-color: #fe2c55; border-radius: 50%;
+  border: 3px solid rgba(255,255,255,.2); border-top-color: #8fd9a0; border-radius: 50%;
   animation: pd-spin .9s linear infinite;
 }
 @keyframes pd-spin { to { transform: rotate(360deg); } }
@@ -68,7 +68,7 @@ html[data-pd-sheet="open"] #pd-episodes { display: none; }
 #pd-login {
   position: absolute; z-index: 5; right: 12px; top: calc(var(--pd-top) + 12px); display: none;
   height: 34px; padding: 0 16px; border: 0; border-radius: 17px;
-  background: #fe2c55; color: #fff; font: 600 14px/34px sans-serif;
+  background: #8fd9a0; color: #0b1f12; font: 600 14px/34px sans-serif;
 }
 html[data-pd-route="library"][data-pd-login="needed"] #pd-login { display: block; }
 
@@ -77,7 +77,7 @@ html[data-pd-route="library"][data-pd-login="needed"] #pd-login { display: block
 #pd-applogin {
   position: fixed; z-index: 2147483000; left: 16px; right: 16px; bottom: calc(var(--pd-bottom) + 16px); display: none;
   height: 48px; padding: 0 16px; border: 0; border-radius: 24px;
-  background: #fe2c55; color: #fff; font: 600 16px/48px sans-serif;
+  background: #8fd9a0; color: #0b1f12; font: 600 16px/48px sans-serif;
 }
 html[data-pd-applogin] #pd-applogin { display: block; }
 html[data-pd-route="other"] #pd-applogin { bottom: 16px; }
@@ -87,7 +87,28 @@ html[data-pd-route="other"] #pd-applogin { bottom: 16px; }
 #main-content-video_detail { margin: 0 !important; width: 100vw !important; max-width: 100vw !important; overflow-x: hidden !important; }
 #main-content-video_detail > div, #main-content-video_detail > div > div { min-width: 0 !important; max-width: 100% !important; }
 #column-list-container { padding: 0 !important; width: 100% !important; }
-#main-content-video_detail [data-e2e="recommend-list-item-container"] {
+html:not([data-pd-ui="episode"]) #main-content-video_detail [data-e2e="recommend-list-item-container"] {
   width: 100% !important; box-sizing: border-box !important; padding: 16px 12px !important; justify-content: center !important;
 }
-#main-content-video_detail [data-e2e="feed-video"] { min-width: 0 !important; max-width: calc(100vw - 24px) !important; }
+html:not([data-pd-ui="episode"]) #main-content-video_detail [data-e2e="feed-video"] { min-width: 0 !important; max-width: calc(100vw - 24px) !important; }
+
+/* ---------- Tampilan PineDrama (ui.js) ---------- */
+/* Halaman TikTok tetap berjalan di bawahnya, tetapi tidak terlihat dan tidak ikut digambar. */
+html[data-pd-ui] { background: #0b0f0d !important; overflow: hidden !important; }
+html[data-pd-ui="home"]:not([data-pd-check]) body { visibility: hidden !important; }
+html[data-pd-ui] #pd-episodes, html[data-pd-ui] #pd-login { display: none !important; }
+html[data-pd-ui]::after { content: none !important; }
+
+/* Pemutar TikTok dibuat satu layar penuh. Artikelnya disembunyikan kecuali videonya; tombolnya tetap bisa dipakai skrip. */
+html[data-pd-ui="episode"] body { width: 100vw !important; margin: 0 !important; overflow: hidden !important; background: #000 !important; }
+html[data-pd-ui="episode"] #app, html[data-pd-ui="episode"] #main-content-video_detail, html[data-pd-ui="episode"] #main-content-video_detail div:has(#column-list-container), html[data-pd-ui="episode"] div:has(> #main-content-video_detail) { width: 100vw !important; max-width: none !important; min-width: 0 !important; margin: 0 !important; padding: 0 !important; left: 0 !important; }
+html[data-pd-ui="episode"] #column-list-container { width: 100vw !important; padding: 0 !important; height: 100vh !important; scrollbar-width: none; }
+html[data-pd-ui="episode"] article[data-e2e="recommend-list-item-container"] { visibility: hidden !important; width: 100vw !important; height: 100vh !important; padding: 0 !important; margin: 0 !important; max-width: none !important; }
+html[data-pd-ui="episode"] article [data-e2e="feed-video"] { position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important; max-width: none !important; border-radius: 0 !important; }
+html[data-pd-ui="episode"] article div:has(> [data-e2e="feed-video"]) { position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important; max-width: none !important; margin: 0 !important; padding: 0 !important; }
+html[data-pd-ui="episode"] article [data-e2e="feed-video"] div:has(video) { position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important; border-radius: 0 !important; }
+html[data-pd-ui="episode"] article video { visibility: visible !important; width: 100% !important; height: 100% !important; object-fit: contain !important; }
+html[data-pd-ui="episode"] article [data-e2e="video-closed-caption"], html[data-pd-ui="episode"] article [data-e2e="video-closed-caption"] * { visibility: visible !important; }
+html[data-pd-hush] .tux-portal-container, html[data-pd-hush] [data-floating-ui-portal], html[data-pd-hush] [data-e2e="more-menu-popover"] { opacity: 0 !important; }
+[data-e2e="desktop-playback-caption-modal"] { width: 100% !important; min-width: 0 !important; }
+html[data-pd-ui="episode"] [data-pd="panel"] { background: #151b18 !important; border-radius: 24px 24px 0 0 !important; }

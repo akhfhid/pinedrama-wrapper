@@ -7,8 +7,9 @@
   var root = document.documentElement;
   function q(sel, base) { return (base || document).querySelector(sel); }
   function mark(el, name) { if (el && el.getAttribute("data-pd") !== name) el.setAttribute("data-pd", name); }
-  var TAB = '[data-testid="cinema-side-panel-tabs"] button';
+  var TAB = '[data-testid="cinema-side-panel-tabs"] button, button[data-testid="tux-web-tab-bar"]';
   var HEADER = '[data-testid="cinema-side-panel-header"]';
+  function text(key, fallback) { return ((window.__pdI18n || {}).t || {})[key] || fallback; }
   function isEpisode() { return /^\/shortdrama\/episode\//.test(location.pathname); }
 
   /** Leluhur dari el yang menjadi anak langsung parent. */
@@ -41,7 +42,7 @@
     var host = q('[data-e2e="anchoring-chrome-host"]');
     var player = host && host.parentElement;
     var grid = player && player.parentElement;
-    if (!grid) return;
+    if (!grid) { markPanel(); return; }
     mark(grid, "grid");
     mark(player, "player");
     for (var i = 0; i < grid.children.length; i++) {
@@ -50,6 +51,32 @@
     mark(childOf(player, q('[data-e2e="cinema-mode-exit"]', player)), "topbar");
     var next = navButtons(player);
     if (next.length) mark(childOf(player, next[0]), "episode-nav");
+  }
+
+  /** Panel komentar dan daftar episode di pemutar biasa: kolom di sebelah video. */
+  function markPanel() {
+    var el = q('[data-testid="tux-web-tab-bar"]');
+    while (el && el !== document.body && !/sticky|fixed/.test(getComputedStyle(el).position)) el = el.parentElement;
+    if (el && el !== document.body) mark(el, "panel");
+  }
+  /** Membuka panel itu tanpa menampilkannya. Selesai setelah tab yang diminta siap dipakai. */
+  function panel(tabIndex) {
+    return new Promise(function (done) {
+      var tries = 0, clicked = -99;
+      (function look() {
+        markPlayer();
+        if (q('[data-pd="panel"]')) { panelTab(tabIndex); setTimeout(done, 60); return; }
+        // Tombolnya bisa belum ada atau belum hidup sesaat setelah video tampil, jadi dicoba lagi tiap detik.
+        if (tries - clicked >= 10) {
+          var icons = document.querySelectorAll('article [data-e2e="comment-icon"]');
+          for (var i = 0; i < icons.length; i++) {
+            var r = icons[i].closest("article").getBoundingClientRect();
+            if (r.top < innerHeight / 2 && r.bottom > innerHeight / 2) { icons[i].click(); clicked = tries; break; }
+          }
+        }
+        if (++tries < 50) setTimeout(look, 100); else done();
+      })();
+    });
   }
 
   /** [sebelumnya, berikutnya]; urutannya tetap walau label ikut bahasa. */
@@ -66,9 +93,12 @@
   }
 
   function sheet(open) {
-    if (open) root.setAttribute("data-pd-sheet", "open");
-    else root.removeAttribute("data-pd-sheet");
+    if (open) { root.setAttribute("data-pd-sheet", "open"); return; }
+    root.removeAttribute("data-pd-sheet");
+    var done = onSheetClosed; onSheetClosed = null;
+    if (done) done();
   }
+  var onSheetClosed = null;
   function sheetOpen() { return root.getAttribute("data-pd-sheet") === "open"; }
 
   function addButton(id, label, onClick) {
@@ -83,7 +113,7 @@
   function ensureUi() {
     if (!document.body || q("#pd-episodes")) return;
     addButton("pd-episodes", "Episode", function () { openSheet(1); });
-    addButton("pd-login", "Masuk", function () { location.href = "/login?redirect_url=" + encodeURIComponent("https://www.tiktok.com/shortdrama"); });
+    addButton("pd-login", text("signIn", "Masuk"), function () { location.href = "/login?redirect_url=" + encodeURIComponent("https://www.tiktok.com/shortdrama"); });
     addButton("pd-applogin", "", function () {
       if (appLink && q('[data-e2e="qr-code"]')) { location.href = appLink; return; }
       var qr = loginOption(/\bQR\b/i);
@@ -129,23 +159,46 @@
     return null;
   }
 
+  var optionAt = 0;
   function updateAppLogin() {
     var button = q("#pd-applogin");
     if (!button) return;
     // Google menolak login dari dalam aplikasi (WebView), jadi pilihannya disembunyikan.
     mark(loginOption(/google/i), "google");
     var ready = appLink && q('[data-e2e="qr-code"]');
-    var label = ready ? "Setujui di aplikasi TikTok" : "Masuk lewat aplikasi TikTok";
+    var label = ready ? text("approve", "Setujui di aplikasi TikTok") : text("viaApp", "Masuk lewat aplikasi TikTok");
     if (button.textContent !== label) button.textContent = label;
     root.toggleAttribute("data-pd-applogin", !!(ready || loginOption(/\bQR\b/i)));
+    // Sudah memilih cara ini di layar masuk aplikasi: langsung siapkan, tidak perlu menekan dua kali.
+    // Klik sebelum halamannya hidup tidak berpengaruh, jadi diulang sampai kode QR-nya muncul.
+    try {
+      if (sessionStorage.getItem("pd-applogin") === "true") {
+        var option = loginOption(/\bQR\b/i);
+        if (q('[data-e2e="qr-code"]')) sessionStorage.removeItem("pd-applogin");
+        else if (option && Date.now() - optionAt > 700) {
+          optionAt = Date.now();
+          option.click();
+          setTimeout(updateAppLogin, 750);
+        }
+      }
+    } catch (e) { /* penyimpanan diblokir */ }
   }
 
   /** Tab 0 = komentar, 1 = tentang + daftar episode. */
   function openSheet(tabIndex) {
     apply();
+    panelTab(tabIndex);
+    sheet(true);
+  }
+  function panelTab(tabIndex) {
     var tabs = document.querySelectorAll('[data-pd="panel"] ' + TAB);
     if (tabs[tabIndex]) tabs[tabIndex].click();
-    sheet(true);
+  }
+  /** 1 = episode berikutnya, -1 = sebelumnya. */
+  function step(by) {
+    var player = q('[data-pd="player"]');
+    var btn = player ? navButtons(player)[by > 0 ? 1 : 0] : q('[data-e2e="feed-navigation-' + (by > 0 ? "next" : "prev") + '"]');
+    if (btn && !btn.disabled) btn.click();
   }
 
   var lastPath = location.pathname;
@@ -186,7 +239,7 @@
     }
     // Ketuk di luar laci = tutup laci, tanpa ikut menjeda video.
     if (sheetOpen()) { e.preventDefault(); e.stopPropagation(); sheet(false); return; }
-    if (t.closest('[data-e2e="comment-icon"]')) {
+    if (q('[data-pd="player"]') && t.closest('[data-e2e="comment-icon"]')) {
       e.preventDefault(); e.stopPropagation(); openSheet(0);
     }
   }, true);
@@ -205,9 +258,7 @@
     var p = e.changedTouches[0], dx = p.clientX - start.x, dy = p.clientY - start.y, dt = Date.now() - start.t;
     start = null;
     if (Math.abs(dy) < 60 || Math.abs(dy) < Math.abs(dx) * 1.5 || dt > 900) return;
-    var player = q('[data-pd="player"]');
-    var btn = player && navButtons(player)[dy < 0 ? 1 : 0];
-    if (btn && !btn.disabled) btn.click();
+    step(dy < 0 ? 1 : -1);
   }, { passive: true, capture: true });
 
   // Pengawas video beku: suara jalan (currentTime maju) tetapi tidak ada frame baru yang tampil.
@@ -267,13 +318,31 @@
     setInsets: function (top, bottom) {
       root.style.setProperty("--pd-top", top + "px");
       root.style.setProperty("--pd-bottom", bottom + "px");
+      if (this.ui) this.ui.setInsets(top, bottom);
     },
-    setLoggedIn: function (yes) { root.setAttribute("data-pd-login", yes ? "ok" : "needed"); },
+    setLoggedIn: function (yes) {
+      var now = yes ? "ok" : "needed";
+      if (root.getAttribute("data-pd-login") === now) return;
+      root.setAttribute("data-pd-login", now);
+      if (this.ui) this.ui.loginChanged();
+    },
+    step: step,
+    panelTab: panelTab,
+    sheetOpen: sheetOpen,
+    panel: panel,
+    openComments: function (whenClosed) { panel(0).then(function () { openSheet(0); onSheetClosed = whenClosed; }); },
+    /** Menghapus data TikTok di HP, tetapi simpanan, riwayat, dan pilihan milik aplikasi ini tetap ada. */
+    clearStorage: function () {
+      Object.keys(localStorage).forEach(function (k) { if (k.indexOf("pd-") !== 0) localStorage.removeItem(k); });
+      sessionStorage.clear();
+      return true;
+    },
     /** Tombol kembali Android: tutup laci, lalu keluar dari pemutar. True bila sudah ditangani. */
     back: function () {
       // Jendela login TikTok menutupi halaman: kembali = tutup jendelanya, bukan keluar aplikasi.
       var close = q('[role="dialog"]') && q('[data-e2e="modal-close-inner-button"]');
       if (close) { close.click(); return true; }
+      if (this.ui && this.ui.back()) return true;
       if (sheetOpen()) { sheet(false); return true; }
       var exit = isEpisode() && q('[data-e2e="cinema-mode-exit"]');
       if (!exit) return false;

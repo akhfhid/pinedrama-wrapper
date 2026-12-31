@@ -17,8 +17,8 @@ android {
     applicationId = "id.akhfhid.pinedrama"
     minSdk = 26
     targetSdk = 36
-    versionCode = 3
-    versionName = "1.0.2"
+    versionCode = 4
+    versionName = "0.5.1"
   }
   signingConfigs {
     if (keystoreFile.exists()) create("release") {
@@ -45,4 +45,5 @@ dependencies {
   implementation("androidx.activity:activity-ktx:1.10.1")
   implementation("androidx.webkit:webkit:1.12.1")
   testImplementation("junit:junit:4.13.2")
+  testImplementation("org.json:json:20240303")
 }

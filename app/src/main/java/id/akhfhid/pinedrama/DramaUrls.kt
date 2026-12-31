@@ -1,6 +1,7 @@
 package id.akhfhid.pinedrama
 
 import java.net.URI
+import java.net.URLDecoder
 
 /** Aturan URL aplikasi: apa yang dimuat di dalam, dialihkan, diblokir, atau dibuka di luar. */
 object DramaUrls {
@@ -23,6 +24,13 @@ object DramaUrls {
     /** Tautan pendek TikTok; dipakai QR login dan hanya berguna di aplikasi TikTok. */
     fun isAppLink(url: String?): Boolean =
         url.orEmpty().startsWith("https://") && hostOf(url) == "www.tiktok.com" && pathOf(url).startsWith("/t/")
+
+    /** Tujuan dari alamat halaman login: drama yang tadi dipilih, atau katalog. */
+    fun afterLogin(loginUrl: String?): String {
+        val target = loginUrl.orEmpty().substringAfter('?', "").split('&')
+            .firstOrNull { it.startsWith("redirect_url=") }?.substringAfter('=').orEmpty()
+        return runCatching { URLDecoder.decode(target, "UTF-8") }.getOrNull()?.takeIf(::isDrama) ?: HOME
+    }
 
     fun decide(url: String): Action {
         val scheme = url.substringBefore(':', "").lowercase()
